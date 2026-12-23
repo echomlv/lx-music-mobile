@@ -10,13 +10,6 @@ export default {
   page: 0,
   allPage: 1,
   musicSearch(str, page, limit) {
-    // const searchRequest = eapiRequest('/api/cloudsearch/pc', {
-    //   s: str,
-    //   type: 1, // 1: 单曲, 10: 专辑, 100: 歌手, 1000: 歌单, 1002: 用户, 1004: MV, 1006: 歌词, 1009: 电台, 1014: 视频
-    //   limit,
-    //   total: page == 1,
-    //   offset: limit * (page - 1),
-    // })
     const searchRequest = eapiRequest('/api/search/song/list/page', {
       keyword: str,
       needCorrect: '1',
@@ -26,7 +19,21 @@ export default {
       total: page == 1,
       limit,
     })
-    return searchRequest.promise.then(({ body }) => body)
+    return searchRequest.promise.then(({ body }) => {
+      if (body?.code === 200 && Array.isArray(body.data?.resources)) return body
+      return null
+    }).catch(() => null).then(body => {
+      return body || this.legacyMusicSearch(str, page, limit)
+    })
+  },
+  legacyMusicSearch(str, page, limit) {
+    return eapiRequest('/api/cloudsearch/pc', {
+      s: str,
+      type: 1,
+      limit,
+      total: page == 1,
+      offset: limit * (page - 1),
+    }).promise.then(({ body }) => body)
   },
   getSinger(singers) {
     let arr = []
@@ -39,20 +46,21 @@ export default {
     // console.log(rawList)
     if (!rawList) return []
     return rawList.map(item => {
-      item = item.baseInfo.simpleSongData
+      item = item?.baseInfo?.simpleSongData ?? item
+      if (!item) return null
 
       const types = []
       const _types = {}
       let size
 
-      if (item.privilege.maxBrLevel == 'hires') {
+      if (item.privilege?.maxBrLevel == 'hires') {
         size = item.hr ? sizeFormate(item.hr.size) : null
         types.push({ type: 'flac24bit', size })
         _types.flac24bit = {
           size,
         }
       }
-      switch (item.privilege.maxbr) {
+      switch (item.privilege?.maxbr) {
         case 999000:
           size = item.sq ? sizeFormate(item.sq.size) : null
           types.push({ type: 'flac', size })
@@ -77,20 +85,20 @@ export default {
       types.reverse()
 
       return {
-        singer: this.getSinger(item.ar),
+        singer: this.getSinger(item.ar || []),
         name: item.name,
-        albumName: item.al.name,
-        albumId: item.al.id,
+        albumName: item.al?.name || '',
+        albumId: item.al?.id || '',
         source: 'wy',
-        interval: formatPlayTime(item.dt / 1000),
+        interval: formatPlayTime((item.dt || 0) / 1000),
         songmid: item.id,
-        img: item.al.picUrl,
+        img: item.al?.picUrl || '',
         lrc: null,
         types,
         _types,
         typeUrl: {},
       }
-    })
+    }).filter(Boolean)
   },
   search(str, page = 1, limit, retryNum = 0) {
     if (++retryNum > 3) return Promise.reject(new Error('try max num'))
@@ -98,12 +106,12 @@ export default {
     return this.musicSearch(str, page, limit).then(result => {
       // console.log(result)
       if (!result || result.code !== 200) return this.search(str, page, limit, retryNum)
-      let list = this.handleResult(result.data.resources || [])
+      let list = this.handleResult(result.data?.resources || result.result?.songs || [])
       // console.log(list)
 
       if (list == null) return this.search(str, page, limit, retryNum)
 
-      this.total = result.data.totalCount || 0
+      this.total = result.data?.totalCount || result.result?.songCount || 0
       this.page = page
       this.allPage = Math.ceil(this.total / this.limit)
 
